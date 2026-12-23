@@ -63,8 +63,63 @@ def get_clients():
         "clients": registered_clients
     }), 200
 
+# SBFLT-25: export experiment results (CSV / JSON)
+import csv
+import io
+import json
+import os
+import sys
+from flask import Response
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from server.round_manager import RoundManager
+
+round_manager = RoundManager()
+
+
+def export_config():
+    return {
+        "min_clients": getattr(round_manager, "min_clients", None),
+        "max_rounds": getattr(round_manager, "max_rounds", None),
+    }
+
+
+def export_rows():
+    rows = []
+    for r in round_manager.all_rounds:
+        row = r.get_summary()
+        row["participating_clients"] = ";".join(str(c) for c in r.submitted_clients)
+        rows.append(row)
+    return rows
+
+
+def download(body, mimetype, filename):
+    return Response(body, mimetype=mimetype,
+                    headers={"Content-Disposition": f"attachment; filename={filename}"})
+
+
+@app.route('/api/export/csv', methods=['GET'])
+def export_csv():
+    columns = ["round_number", "state", "global_accuracy", "global_loss",
+               "registered_clients", "submitted_clients", "participating_clients",
+               "duration", "start_time", "end_time", "min_clients", "max_rounds"]
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=columns, extrasaction="ignore")
+    writer.writeheader()
+    for row in export_rows():
+        writer.writerow({**export_config(), **row})
+    return download(out.getvalue(), "text/csv", "experiment_results.csv")
+
+
+@app.route('/api/export/json', methods=['GET'])
+def export_json():
+    body = json.dumps({"config": export_config(), "rounds": export_rows()}, indent=2)
+    return download(body, "application/json", "experiment_results.json")
+
+
 if __name__ == '__main__':
     print("Coordination Server is running...")
     print("Register at: http://127.0.0.1:5000/register")
     print("View clients at: http://127.0.0.1:5000/clients")
     app.run(debug=True)
+    app.run(host='0.0.0.0', port=5000)
